@@ -31,7 +31,6 @@ from e1_wheel.wheel_config import (
     OBSERVATION_SIZE,
     POLICY_DT,
     POLICY_PATH,
-    VELOCITY_LIMIT,
     action_targets,
     build_observation,
     finite_vector,
@@ -232,8 +231,6 @@ def run(upper, lower, gamepad, session, input_name, config, imu_to_body, debug_s
                 obs = build_observation(gyro, gravity, command, q, dq, previous_action)
                 previous_action = infer(session, input_name, obs)
                 targets = action_targets(previous_action)
-                wheel_limit = VELOCITY_LIMIT[LEG_COUNT:]
-                targets[LEG_COUNT:] = np.clip(targets[LEG_COUNT:], -wheel_limit, wheel_limit)
             elif state == "damping":
                 targets[:LEG_COUNT] = q[:LEG_COUNT]
 

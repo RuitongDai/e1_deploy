@@ -114,15 +114,18 @@ class SimulatorTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(sim.data.qpos[sim.q_indices], DEFAULT_Q)
 
-    def test_wheel_target_saturation_matches_hardware_and_preserves_raw_action(self):
-        raw_action = np.concatenate((np.zeros(16), [4.0, -4.0, 4.0, -4.0]))
-        self.sim.policy = lambda observation: raw_action.copy()
-        self.sim.state = ControlState.INFERENCE
-        self.sim.update()
-        expected = wheel_config.VELOCITY_LIMIT[16:] * np.array([1, -1, 1, -1])
-        np.testing.assert_array_equal(self.sim.data.ctrl[self.sim.actuator_ids[16:]], expected)
-        np.testing.assert_array_equal(self.sim.previous_action, raw_action)
-        np.testing.assert_array_equal(self.sim.data.ctrl[self.sim.actuator_ids[:16]], DEFAULT_Q[:16])
+    def test_shared_wheel_target_limit_preserves_raw_action(self):
+        for raw_wheel, limit, expected_speed in [(4.0, 100.0, 20.0), (24.0, 100.0, 100.0), (30.0, 125.0, 125.0)]:
+            with self.subTest(raw_wheel=raw_wheel, limit=limit):
+                signs = np.array([1, -1, 1, -1])
+                raw_action = np.concatenate((np.zeros(16), raw_wheel * signs))
+                self.sim.policy = lambda observation: raw_action.copy()
+                self.sim.state = ControlState.INFERENCE
+                with patch.object(wheel_config, "WHEEL_VELOCITY_TARGET_LIMIT", limit):
+                    self.sim.update()
+                np.testing.assert_array_equal(self.sim.data.ctrl[self.sim.actuator_ids[16:]], expected_speed * signs)
+                np.testing.assert_array_equal(self.sim.previous_action, raw_action)
+                np.testing.assert_array_equal(self.sim.data.ctrl[self.sim.actuator_ids[:16]], DEFAULT_Q[:16])
 
     def test_angular_velocity_uses_link_axes_instead_of_principal_inertia_axes(self):
         sim = self.sim
@@ -223,11 +226,11 @@ class SimulatorTests(unittest.TestCase):
         sim.state = ControlState.INFERENCE
         self.gamepad.command[2] = 0.5
         sim.update()
-        np.testing.assert_array_equal(sim.observation()[6:9], [0.0, 0.0, 0.75])
+        np.testing.assert_allclose(sim.observation()[6:9], [0.0, 0.0, 0.5 * wheel_config.COMMAND_LIMIT[2]])
 
         self.gamepad.command[2] = -0.5
         sim.update()
-        np.testing.assert_array_equal(sim.observation()[6:9], [0.0, 0.0, -0.75])
+        np.testing.assert_allclose(sim.observation()[6:9], [0.0, 0.0, -0.5 * wheel_config.COMMAND_LIMIT[2]])
 
         self.gamepad.command.fill(0.0)
         sim.update()

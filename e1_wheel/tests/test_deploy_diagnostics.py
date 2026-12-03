@@ -55,6 +55,30 @@ class ImuDiagnosticsTests(unittest.TestCase):
 
 
 class HardwareCommandTests(unittest.TestCase):
+    @patch.multiple(wheel_config, LEG_POSITION_TARGET_LIMIT=0.75, WHEEL_VELOCITY_TARGET_LIMIT=125.0)
+    def test_independent_shared_target_limits_reach_motor_requests(self):
+        pad = SimpleNamespace(read=Mock(side_effect=[
+            (np.zeros(3), set()),
+            (np.zeros(3), {"stand"}),
+            (np.zeros(3), {"start"}),
+            (np.zeros(3), {"exit"}),
+        ]))
+        raw_action = np.array([1000.0] * 16 + [30.0, -30.0, 30.0, -30.0])
+        state = (wheel_config.DEFAULT_Q.copy(), np.zeros(20), np.zeros(3), np.array([0, 0, -1]))
+        upper, lower = Mock(), Mock()
+        with (
+            patch.object(deploy, "read_state", return_value=state),
+            patch.object(deploy, "infer", return_value=raw_action),
+            patch.object(deploy.time, "monotonic", side_effect=itertools.count()),
+            patch.object(deploy.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            deploy.run(upper, lower, pad, None, "obs", {"stand_duration_s": 1.0}, np.eye(3))
+        expected = [0.75] * 16 + [125.0, -125.0, 125.0, -125.0]
+        for service in (upper, lower):
+            np.testing.assert_array_equal(service.request.call_args_list[1].args[0], expected)
+        np.testing.assert_array_equal(raw_action, [1000.0] * 16 + [30.0, -30.0, 30.0, -30.0])
+
     @patch.object(wheel_config, "COMMAND_RATE_LIMIT_ENABLED", False)
     def test_full_stick_reaches_policy_without_json_scale(self):
         for stick in ([1, 1, 1], [-1, -1, -1], [.5, -.5, .5], [0, 0, 0]):

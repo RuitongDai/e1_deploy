@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-POLICY_PATH = ROOT / "model_flat/policy_4800.onnx"
+POLICY_PATH = ROOT / "model_isaac/policy_4999.onnx"
 URDF_PATH = ROOT / "robot/E1_DOG_v2/E1_DOG_wheel_no_head.urdf"
 SCENE_PATH = ROOT / "robot/E1_DOG_v2/scene.xml"
 
@@ -48,9 +48,12 @@ KD = np.array([
     [0.5, 0.5, 0.5, 0.5],  # 四个轮子
 ]).reshape(-1)
 EFFORT_LIMIT = np.array([60.0, 36.0, 15.0, 60.0] * 4 + [60.0] * 4)
+# Nominal URDF speed limits; policy target clipping is configured separately.
 VELOCITY_LIMIT = np.array([13.09, 13.61, 15.71, 13.09] * 4 + [13.09] * 4)
+LEG_POSITION_TARGET_LIMIT = 100.0  # rad, applied after action scaling and offset
+WHEEL_VELOCITY_TARGET_LIMIT = 100.0  # rad/s, applied after action scaling
 # Full-stick velocity commands [vx (m/s), vy (m/s), wz (rad/s)] for sim and hardware.
-COMMAND_LIMIT = np.array([1.0, 1.0, 1.5])
+COMMAND_LIMIT = np.array([1.0, 1.0, 1.0])
 COMMAND_RATE_LIMIT_ENABLED = False
 # Per-second command changes for vx, vy (m/s²) and wz (rad/s²).
 COMMAND_ACCEL_LIMIT = np.array([1.0,0.5, 1.5])
@@ -112,7 +115,10 @@ def build_observation(
 
 
 def action_targets(action) -> np.ndarray:
-    """16 position targets (rad), followed by 4 velocity targets (rad/s)."""
+    """Scale and clip 16 position targets (rad) and 4 velocity targets (rad/s)."""
     action = finite_vector(action, ACTION_SIZE, "policy action")
     offset = np.concatenate((DEFAULT_Q[:16], np.zeros(4)))
-    return np.clip(action * ACTION_SCALE + offset, -100.0, 100.0)
+    targets = action * ACTION_SCALE + offset
+    targets[:16] = np.clip(targets[:16], -LEG_POSITION_TARGET_LIMIT, LEG_POSITION_TARGET_LIMIT)
+    targets[16:] = np.clip(targets[16:], -WHEEL_VELOCITY_TARGET_LIMIT, WHEEL_VELOCITY_TARGET_LIMIT)
+    return targets
