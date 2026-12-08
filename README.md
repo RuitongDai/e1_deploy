@@ -37,7 +37,7 @@ python e1_wheel/scripts/sim2sim_e1_wheel.py
 python e1_wheel/scripts/sim2sim_e1_wheel.py --model e1_wheel/robot/E1_DOG_v2/scene_multi_terrain.xml
 ```
 
-多地形场景通过 `include` 复用 `scene.xml`。出生点前方沿 +X 方向依次是上下台阶（x=2～5.6 m，每级高 8 cm、踏面深 40 cm，顶部平台高 32 cm）和上下斜坡（x=7～12 m，坡度约 11.31°、平台高 40 cm），宽度均为 2 m；两段之间保留平地。此命令不要加 `--rebuild-model`，该选项仅支持默认场景。
+多地形场景通过 `include` 复用 `scene.xml`。出生点前方沿 +X 方向依次是上下台阶（x=2～5 m，每级高 10 cm、踏面深 30 cm，顶部平台高 40 cm）和上下斜坡（x=7～12 m，坡度约 16.70°、平台高 60 cm），通道横向宽度均为 2 m；两段之间保留平地。此命令不要加 `--rebuild-model`，该选项仅支持默认场景。
 
 **真机**
 
