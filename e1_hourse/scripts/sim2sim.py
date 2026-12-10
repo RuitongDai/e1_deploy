@@ -1,4 +1,4 @@
-"""Run the E1 Horse Flat ONNX policy in MuJoCo with the E1 Wheel gamepad controls."""
+"""Run the E1 Quadruped Flat policy directly from its MuJoCo XML."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from e1_hourse import config
-from e1_hourse.build_mujoco_scene import build_scene
 from e1_wheel.gamepad import Gamepad, GamepadDisconnected, monitor
 
 
@@ -84,18 +83,18 @@ class OnnxPolicy:
         return config.finite_vector(action[0], config.ACTION_SIZE, "policy action")
 
 
-class HorseSimulation:
+class QuadrupedSimulation:
     def __init__(self, args: argparse.Namespace, policy: OnnxPolicy | None):
         self.args, self.policy = args, policy
-        if args.rebuild_model or (
-            args.model == config.SCENE_PATH and not args.model.is_file()
-        ):
-            build_scene()
         self.model = mujoco.MjModel.from_xml_path(str(args.model))
         self.model.opt.timestep = config.PHYSICS_DT
-        self.data = mujoco.MjData(self.model)
+        self.model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
         self.base_id = self.model.body(config.BASE_BODY).id
-        self.floor_id = self.model.geom("floor").id
+        self.floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+        if self.floor_id < 0:
+            raise ValueError(
+                "The MuJoCo XML needs a floor geom named 'floor' for sim2sim"
+            )
         self.foot_ids = np.array(
             [self.model.body(name).id for name in config.FOOT_NAMES]
         )
@@ -105,10 +104,9 @@ class HorseSimulation:
         )
         self.q_indices = self.model.jnt_qposadr[self.joint_ids]
         self.dq_indices = self.model.jnt_dofadr[self.joint_ids]
-        self.servo_ids = np.array(
-            [self.model.actuator(f"servo_{name}").id for name in config.JOINT_NAMES]
-        )
         self.validate_model(root)
+        self.servo_ids = self.configure_position_servos()
+        self.data = mujoco.MjData(self.model)
         self.command = np.zeros(3)
         self.previous_action = np.zeros(config.ACTION_SIZE)
         self.records = []
@@ -132,23 +130,51 @@ class HorseSimulation:
         if (
             model.jnt_type[root] != mujoco.mjtJoint.mjJNT_FREE
             or model.jnt_qposadr[root] != 0
-        ):
-            raise ValueError(f"Expected {config.FREE_JOINT} as the first joint")
-        if not np.all(model.jnt_type[self.joint_ids] == mujoco.mjtJoint.mjJNT_HINGE):
-            raise ValueError("Horse policy joints must all be hinges")
-        if not np.array_equal(model.actuator_trnid[self.servo_ids, 0], self.joint_ids):
-            raise ValueError("Actuator targets do not match the policy joint names")
-        if not np.all(
-            model.actuator_biastype[self.servo_ids] == mujoco.mjtBias.mjBIAS_AFFINE
-        ):
-            raise ValueError("Horse actuators must be affine position servos")
-        effort_range = np.column_stack((-config.EFFORT_LIMIT, config.EFFORT_LIMIT))
-        if not np.all(model.actuator_forcelimited[self.servo_ids]) or not np.allclose(
-            model.actuator_forcerange[self.servo_ids], effort_range
+            or model.jnt_bodyid[root] != self.base_id
         ):
             raise ValueError(
-                "Actuator effort limits do not match the policy configuration"
+                f"Expected {config.FREE_JOINT} as the first joint on {config.BASE_BODY}"
             )
+        if not np.all(model.jnt_type[self.joint_ids] == mujoco.mjtJoint.mjJNT_HINGE):
+            raise ValueError("Quadruped policy joints must all be hinges")
+
+    def configure_position_servos(self) -> np.ndarray:
+        model = self.model
+        joint_motors = model.actuator_trntype == mujoco.mjtTrn.mjTRN_JOINT
+        actuator_ids = []
+        for name, joint_id in zip(config.JOINT_NAMES, self.joint_ids):
+            matches = np.flatnonzero(
+                joint_motors & (model.actuator_trnid[:, 0] == joint_id)
+            )
+            if len(matches) != 1:
+                raise ValueError(f"Expected exactly one joint actuator for {name}")
+            actuator_ids.append(matches[0])
+        ids = np.array(actuator_ids)
+        if (
+            not np.all(model.actuator_dyntype[ids] == mujoco.mjtDyn.mjDYN_NONE)
+            or not np.all(model.actuator_gaintype[ids] == mujoco.mjtGain.mjGAIN_FIXED)
+            or not np.all(model.actuator_biastype[ids] == mujoco.mjtBias.mjBIAS_NONE)
+            or not np.allclose(model.actuator_gear[ids], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        ):
+            raise ValueError(
+                "Expected direct-drive <motor> actuators with gear=1 in the XML"
+            )
+        effort_range = np.column_stack((-config.EFFORT_LIMIT, config.EFFORT_LIMIT))
+        if not np.all(model.actuator_ctrllimited[ids]) or not np.allclose(
+            model.actuator_ctrlrange[ids], effort_range
+        ):
+            raise ValueError(
+                "XML motor ctrlrange values must match the training effort limits"
+            )
+
+        # Convert the loaded torque motors to position targets in memory. The old
+        # control bounds are torque limits, so apply them to actuator force.
+        model.actuator_biastype[ids] = mujoco.mjtBias.mjBIAS_AFFINE
+        model.actuator_biasprm[ids, 0] = 0.0
+        model.actuator_ctrllimited[ids] = False
+        model.actuator_forcelimited[ids] = True
+        model.actuator_forcerange[ids] = effort_range
+        return ids
 
     def set_servos(self, damping: bool = False):
         kp = 0.0 if damping else config.KP
@@ -394,7 +420,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", type=Path, default=config.POLICY_PATH)
     parser.add_argument(
-        "--model", type=lambda path: Path(path).resolve(), default=config.SCENE_PATH
+        "--model",
+        type=Path,
+        default=config.MODEL_PATH,
+        help="Path to the Quadruped MJCF scene",
     )
     parser.add_argument(
         "--headless", action="store_true", help="Run without opening a viewer"
@@ -421,11 +450,6 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--record",
         type=Path,
         help="Save policy observations, actions and diagnostics to an NPZ",
-    )
-    parser.add_argument(
-        "--rebuild-model",
-        action="store_true",
-        help="Regenerate the default scene from the URDF",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -461,8 +485,6 @@ def parse_args(argv=None) -> argparse.Namespace:
         args.duration = args.duration or (args.init_duration + 5.0)
         if args.duration <= args.init_duration:
             parser.error("--duration must exceed --init-duration for scripted runs")
-    if args.rebuild_model and args.model != config.SCENE_PATH:
-        parser.error("--rebuild-model only applies to the default scene")
     return args
 
 
@@ -477,9 +499,9 @@ def main(argv=None) -> int:
         if args.validate_policy_only:
             return 0
         if args.command is not None or args.pd_only:
-            return HorseSimulation(args, policy).run(None)
+            return QuadrupedSimulation(args, policy).run(None)
         with Gamepad(args.gamepad_index) as gamepad:
-            return HorseSimulation(args, policy).run(gamepad)
+            return QuadrupedSimulation(args, policy).run(gamepad)
     except KeyboardInterrupt:
         return 130
     except (RuntimeError, ValueError, OSError) as error:

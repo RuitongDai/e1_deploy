@@ -1,6 +1,8 @@
-# E1 Horse MuJoCo sim2sim
+# E1 Quadruped MuJoCo sim2sim
 
-默认策略来自 `e1_hourse_flat/2026-12-08_16-22-03` 的 `model_4999.pt` 导出。`model/flat/` 中的 ONNX 和外部权重须成对存放，文件名沿用导出名。策略在 CPU 上运行，输入为 87 维观测，输出控制 26 个位置伺服。MuJoCo 以 400 Hz 推进，策略以 50 Hz 推理。
+默认策略是 `e1_quadruped_flat/2026-12-09_10-16-20` 导出的 `model/flat/policy_9999.onnx`。ONNX 和外部权重须成对存放，文件名沿用导出名。策略在 CPU 上运行，输入为 87 维观测，输出 26 维动作。MuJoCo 以 400 Hz 推进，策略以 50 Hz 推理。
+
+脚本直接加载 `robot/e1_quadruped/mjcf/E1_Quadruped.xml`。XML 自带地面和 26 个 `gear=1` 的 `<motor>`。脚本在内存中把这些电机配置成位置伺服，将原力矩范围用作输出上限，并应用训练的 `Kp` 和 `Kd`。默认基座高度、关节顺序和动作缩放从 `config.py` 读取。
 
 ## 手柄操作
 
@@ -30,15 +32,9 @@ python e1_hourse/scripts/sim2sim.py
 ```bash
 python e1_hourse/scripts/sim2sim.py --headless --pd-only --duration 5
 python e1_hourse/scripts/sim2sim.py --headless --command 0 0 0 --duration 9
-python e1_hourse/scripts/sim2sim.py --headless --command 0.4 0 0 --duration 9 --record /tmp/e1_horse_forward.npz
+python e1_hourse/scripts/sim2sim.py --headless --command 0.4 0 0 --duration 9 --record /tmp/e1_quadruped_forward.npz
 ```
 
 `--duration` 包含站姿插值时间。`--record` 每次推理保存策略观测、原始动作、实际机身速度、关节目标、执行器力矩和四足的地面接触。关节和足端顺序保存在 `joint_names` 和 `foot_names` 中。`--gamepad-debug` 可在运行中打印速度指令和实际速度。
 
-如需从原始 URDF 重新生成平地场景，执行下列命令。
-
-```bash
-python e1_hourse/build_mujoco_scene.py
-```
-
-可使用 `--policy` 指定同一输入输出约定的其他 ONNX。切换到不同训练配置的 checkpoint 时，应核对关节顺序、动作缩放、观测缩放和速度范围。
+改场景时可以直接编辑 XML，或者用 `--model` 指定另一份 Quadruped MJCF。脚本按名称 `floor` 统计四足接触，平地场景应保留这个几何体和它的碰撞配置。可用 `--policy` 指定同一输入输出约定的其他 Quadruped ONNX。切换到不同训练配置的 checkpoint 时，应核对关节顺序、动作缩放、观测缩放和速度范围。

@@ -1,24 +1,23 @@
-"""E1 Horse Flat policy interface from the 2026-12-08_16-22-03 training run."""
+"""E1 Quadruped Flat policy interface from the 2026-12-09_10-16-20 training run."""
 
 from pathlib import Path
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-POLICY_PATH = ROOT / "model/policy_4999.onnx"
-URDF_PATH = ROOT / "robot/E1_horse24dof_0106/E1_24dof_0106.urdf"
-SCENE_PATH = URDF_PATH.with_name("scene.xml")
-BASE_BODY = "base"
+POLICY_PATH = ROOT / "model/flat/policy_9999.onnx"
+MODEL_PATH = ROOT / "robot/e1_quadruped/mjcf/E1_Quadruped.xml"
+BASE_BODY = "quadruped_base"
 FREE_JOINT = "floating_base_joint"
-BASE_HEIGHT = 0.722
+BASE_HEIGHT = 0.676
 
-LEG_ORDER = ("FR", "FL", "RR", "RL")
-LEG_JOINTS = ("thigh", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
+LEG_ORDER = ("front_right", "front_left", "rear_right", "rear_left")
+LEG_JOINTS = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
 JOINT_NAMES = tuple(
     f"{leg}_{joint}_joint" for leg in LEG_ORDER for joint in LEG_JOINTS
 ) + (
-    "Front_roll_joint",
-    "After_roll_joint",
+    "front_waist_yaw_joint",
+    "rear_waist_yaw_joint",
 )
 FOOT_NAMES = tuple(f"{leg}_ankle_roll_link" for leg in LEG_ORDER)
 ACTION_SIZE = len(JOINT_NAMES)
@@ -31,19 +30,19 @@ PHYSICS_DT = SIM_DT / SUBSTEPS
 POLICY_DT = SIM_DT * DECIMATION
 STEPS_PER_ACTION = DECIMATION * SUBSTEPS
 
-RIGHT_STANCE = (-0.275, -0.20, 0.0, 0.55, -0.275, 0.20)
-LEFT_STANCE = (-0.275, 0.20, 0.0, 0.55, -0.275, -0.20)
-DEFAULT_Q = np.array((RIGHT_STANCE + LEFT_STANCE) * 2 + (0.0, 0.0))
-ACTION_SCALE = np.array((0.22, 0.10, 0.10, 0.22, 0.22, 0.10) * 4 + (0.08, 0.08))
-KP = np.array((125.0, 95.0, 55.0, 145.0, 85.0, 48.0) * 4 + (85.0, 85.0))
-KD = np.array((6.0, 4.75, 3.0, 6.5, 4.0, 2.5) * 4 + (4.75, 4.75))
-EFFORT_LIMIT = np.array((60.0, 36.0, 36.0, 36.0, 36.0, 14.0) * 4 + (14.0, 14.0))
+# Per-leg values follow LEG_JOINTS. The final two entries belong to the waist yaw joints.
+RIGHT_Q = (-0.10, -0.10, 0.0, 0.35, -0.25, 0.10)
+LEFT_Q = (-0.10, 0.10, 0.0, 0.35, -0.25, -0.10)
+DEFAULT_Q = np.array((RIGHT_Q + LEFT_Q) * 2 + (0.0, 0.0))
+ACTION_SCALE = np.array((0.15, 0.15, 0.1125, 0.15, 0.1125, 0.125) * 4 + (0.1, 0.1))
+KP = np.array((200.0, 200.0, 80.0, 200.0, 80.0, 60.0) * 4 + (150.0, 150.0))
+KD = np.array((5.0, 5.0, 3.0, 5.0, 3.0, 2.0) * 4 + (4.0, 4.0))
+EFFORT_LIMIT = np.array((120.0, 120.0, 36.0, 120.0, 36.0, 30.0) * 4 + (60.0, 60.0))
 
 OBSERVATION_CLIP = 100.0
 POSITION_TARGET_CLIP = 100.0
 COMMAND_LIMIT = np.array((1.0, 1.0, 1.0))  # vx, vy (m/s), yaw rate (rad/s)
 PLANAR_COMMAND_THRESHOLD = 0.2  # m/s, from UniformThresholdVelocityCommand
-CONTACT_FRICTION = 0.55  # Midpoint of the training robot's randomized sliding friction.
 
 
 def finite_vector(value, size: int, label: str) -> np.ndarray:
